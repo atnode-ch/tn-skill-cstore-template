@@ -110,6 +110,20 @@ for i, a in art.items():
 
 # ---------- hub notes ----------
 import shutil
+
+# front matter keys added by hand (tags, aliases, ...) survive the rebuild of notes/
+GENERATED_KEYS = {"type", "para", "status", "articles", "last_article", "area", "projects"}
+def fm_blocks(text):
+    """top-level front matter keys -> their raw lines (key line plus any list lines under it)"""
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    blocks, key = {}, None
+    for line in (m.group(1).splitlines() if m else []):
+        k = re.match(r"([^\s#:-][^:]*):", line)
+        if k: key = k.group(1)
+        if key: blocks[key] = blocks.get(key, "") + line + "\n"
+    return blocks
+old_fm = {f.stem: fm_blocks(f.read_text()) for f in (ROOT / "notes").glob("*.md") if f.name != "_index.md"}
+
 for d in ("notes",):
     shutil.rmtree(ROOT / d, ignore_errors=True); (ROOT / d).mkdir()
 members = collections.defaultdict(list)
@@ -135,7 +149,12 @@ for t in sorted(LINKED):
     last = max(art[i]["dates"][0] for i in ids)
     fm = f"---\ntype: {typ}\npara: {para}\nstatus: {status}\narticles: {len(ids)}\nlast_article: {last}\n"
     if t in up_area: fm += f'area: "[[{up_area[t]}]]"\n'
-    if up_proj[t]: fm += "projects: [" + ", ".join(q(f"[[{x}]]") for x in up_proj[t]) + "]\n"
+    old = old_fm.get(t, {})
+    if up_proj[t]:
+        # keep the existing spelling (Obsidian rewrites inline lists as block lists) if it names the same projects
+        if re.findall(r"\[\[(.*?)\]\]", old.get("projects", "")) == up_proj[t]: fm += old["projects"]
+        else: fm += "projects: [" + ", ".join(q(f"[[{x}]]") for x in up_proj[t]) + "]\n"
+    fm += "".join(v for k, v in old.items() if k not in GENERATED_KEYS)
     txt = fm + f"---\n\n# {t}\n\n{desc}\n\n"
     if t in ARCHIVE: txt += f"**Archived:** {ARCHIVE[t]}\n\n"
     part = [f"[[{up_area[t]}]]"] if t in up_area else []
@@ -156,12 +175,17 @@ for folder, items, kind in (("01_Projects", PROJECTS, "project"), ("02_Areas", A
 
 # refreshed article list inside each project note (only between the markers)
 START, END = "<!-- cstore:articles -->", "<!-- /cstore:articles -->"
+# lines link.py writes itself; any other line between the markers was added by hand and is kept
+OWN_LINE = re.compile(r"- \[\[[^\]|]+\.summary\|[^\]]*\]\] \(\d{4}-\d{2}-\d{2}\)|\(none yet\)")
 for name in PROJECTS:
     f = ROOT / "01_Projects" / f"{name}.md"
     ids = sorted((i for i, a in art.items() if a["project"] == name), key=lambda i: art[i]["dates"][0], reverse=True)
     lines = "\n".join(art_line(i) for i in ids) or "(none yet)"
-    block = f"{START}\n{lines}\n{END}"
     t = f.read_text()
+    old = re.search(re.escape(START) + r"(.*?)" + re.escape(END), t, re.S)
+    manual = [l for l in (old.group(1).splitlines() if old else []) if l.strip() and not OWN_LINE.fullmatch(l.strip())]
+    if manual: lines = "\n".join(([lines] if ids else []) + manual)
+    block = f"{START}\n{lines}\n{END}"
     if START in t and END in t:
         t = re.sub(re.escape(START) + r".*?" + re.escape(END), lambda m: block, t, flags=re.S)
     else:
