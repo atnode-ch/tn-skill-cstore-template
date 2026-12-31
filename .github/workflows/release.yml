@@ -11,7 +11,7 @@ permissions:
 jobs:
   release:
     # only in the template itself, not in stores created from it
-    if: github.repository == 'atnode-ai/tn-skill-cstore-template'
+    if: github.repository == 'atnode-ch/tn-skill-cstore-template'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
